@@ -1,0 +1,88 @@
+
+<!doctype html><html lang="pt-br"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Arena 1v1</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101820;color:#fff;font-family:system-ui,Arial;display:flex;justify-content:center}
+main{width:min(900px,100%);padding:12px;display:flex;flex-direction:column;gap:10px}
+header,.hud{display:flex;justify-content:space-between;align-items:center;gap:8px}
+h1{font-size:20px;margin:0}.panel{background:#1d2b36;border:1px solid #344956;border-radius:12px;padding:12px}
+button,input{font:inherit;border:0;border-radius:10px;padding:12px}
+button{background:#facc15;color:#171717;font-weight:800}
+input{width:110px;background:#fff;color:#111;text-transform:uppercase}
+#screen{width:100%;background:#243b35;border-radius:14px;display:block;touch-action:none;border:1px solid #52665e}
+.small{font-size:12px;color:#b8c7cc}.hidden{display:none!important}
+#lobby{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.controls{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;max-width:330px;margin:auto;width:100%}
+.controls button{padding:15px;background:#263c49;color:white;border:1px solid #49606d;touch-action:none}
+#fire{background:#d94b3d;color:white}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+</style></head><body><main>
+<header><h1>🎯 ARENA 1v1</h1><span class="small">Multiplayer online • 2 jogadores</span></header>
+<div class="panel" id="lobby"><button id="create">CRIAR SALA</button><input id="code" maxlength="4" placeholder="CÓDIGO"><button id="join">ENTRAR</button><span id="status" class="small">Conecte-se para começar.</span></div>
+<div class="hud panel"><span>🔴 Você: <b id="myhp">100</b> HP</span><b id="room">Sala: —</b><span>🔵 Rival: <b id="enemyhp">100</b> HP</span></div>
+<canvas id="screen" width="800" height="600"></canvas>
+<div class="row small"><span id="message">Crie uma sala e envie o código ao seu amigo.</span><span id="winner"></span></div>
+<div class="controls">
+ <span></span><button data-k="up">▲</button><span></span>
+ <button data-k="left">◀</button><button data-k="down">▼</button><button data-k="right">▶</button>
+</div>
+<div class="row" style="justify-content:center"><button id="fire">FIRE 🔥</button><button id="reload">NOVA RODADA</button></div>
+<p class="small">Controles: use as setas para andar. Mire apontando o personagem na direção do adversário e toque FIRE. No computador, WASD + espaço para atirar. Protótipo 2D online: hospede o servidor para jogar em celulares diferentes.</p>
+<script>
+const canvas=document.querySelector('#screen'),ctx=canvas.getContext('2d');
+let ws=null,myId=null,myPlayer=0,roomCode=null,players=[],phase='lobby',keys={},lastInput=0,aim=0;
+const $=id=>document.getElementById(id);
+function connect(){return new Promise((resolve,reject)=>{
+ const proto=location.protocol==='https:'?'wss':'ws';ws=new WebSocket(proto+'://'+location.host);
+ ws.onopen=resolve;ws.onerror=reject;
+ ws.onmessage=e=>{const m=JSON.parse(e.data);handle(m)};
+ });}
+async function action(type,data={}){try{if(!ws||ws.readyState!==1)await connect();ws.send(JSON.stringify({type,...data}));}catch{$('status').textContent='Falha na conexão.'}}
+function handle(m){
+ if(m.type==='hello')myId=m.id;
+ if(m.type==='joined'){roomCode=m.code;myPlayer=m.player;$('room').textContent='Sala: '+roomCode;$('status').textContent='Compartilhe o código '+roomCode;phase=m.phase;$('message').textContent='Aguardando adversário / partida iniciada.'}
+ if(m.type==='error')$('status').textContent=m.message;
+ if(m.type==='state'){players=m.players;phase=m.phase;let me=players.find(p=>p.id===myId),enemy=players.find(p=>p.id!==myId);$('myhp').textContent=me?me.hp:100;$('enemyhp').textContent=enemy?enemy.hp:'—';}
+ if(m.type==='winner'){$('winner').textContent=m.id===myId?'🏆 VOCÊ VENCEU!':'💥 VOCÊ PERDEU!';$('message').textContent='Fim da rodada. Toque Nova Rodada.';phase='finished'}
+ if(m.type==='opponent_left'){$('message').textContent='O adversário saiu da sala.';phase='waiting'}
+ if(m.type==='round_start'){$('winner').textContent='';$('message').textContent='LUTA!';}
+}
+$('create').onclick=()=>action('create');
+$('join').onclick=()=>action('join',{code:$('code').value.trim()});
+$('reload').onclick=()=>action('restart');
+function shoot(){if(phase==='playing')action('shoot',{angle:aim})}
+$('fire').onpointerdown=e=>{e.preventDefault();shoot()};
+window.addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.code==='Space'){e.preventDefault();shoot()}});
+window.addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+document.querySelectorAll('[data-k]').forEach(b=>{
+ const k=b.dataset.k;
+ b.onpointerdown=e=>{e.preventDefault();keys[k]=true;b.setPointerCapture(e.pointerId)};
+ b.onpointerup=b.onpointercancel=()=>keys[k]=false;
+});
+canvas.addEventListener('pointerdown',e=>{const r=canvas.getBoundingClientRect(),x=(e.clientX-r.left)*800/r.width,y=(e.clientY-r.top)*600/r.height;const me=players.find(p=>p.id===myId);if(me)aim=Math.atan2(y-me.y,x-me.x)});
+function tick(){
+ const me=players.find(p=>p.id===myId);
+ if(me&&phase==='playing'&&Date.now()-lastInput>45){
+  let dx=(keys.right||keys.d?1:0)-(keys.left||keys.a?1:0);
+  let dy=(keys.down||keys.s?1:0)-(keys.up||keys.w?1:0);
+  if(dx||dy){aim=Math.atan2(dy,dx);action('input',{dx,dy,angle:aim});}
+  lastInput=Date.now();
+ }
+ draw();requestAnimationFrame(tick);
+}
+function draw(){
+ ctx.fillStyle='#31543f';ctx.fillRect(0,0,800,600);
+ ctx.fillStyle='#3b4548';ctx.fillRect(0,0,800,600);
+ ctx.strokeStyle='#596467';ctx.lineWidth=3;for(let x=0;x<800;x+=80){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,600);ctx.stroke()}for(let y=0;y<600;y+=80){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(800,y);ctx.stroke()}
+ // cover objects
+ for(let i=0;i<9;i++){let x=70+(i%3)*310,y=80+Math.floor(i/3)*210;ctx.fillStyle='#81664c';ctx.fillRect(x,y,85,65);ctx.fillStyle='#b89a70';ctx.fillRect(x+7,y+7,71,51)}
+ players.forEach((p)=>{
+  ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.angle);
+  ctx.fillStyle=p.id===myId?'#2da8ff':'#f14d4d';ctx.beginPath();ctx.arc(0,0,17,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#17212a';ctx.fillRect(8,-5,27,10);
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(0,-4,5,0,7);ctx.fill();
+  ctx.restore();
+  ctx.fillStyle='#101820';ctx.fillRect(p.x-25,p.y-30,50,6);ctx.fillStyle=p.id===myId?'#35d07f':'#f55';ctx.fillRect(p.x-25,p.y-30,50*p.hp/100,6);
+ });
+ if(!players.length){ctx.fillStyle='white';ctx.font='bold 24px system-ui';ctx.textAlign='center';ctx.fillText('CRIE UMA SALA PARA COMEÇAR',400,300)}
+}
+tick();
+</script></body></html>
